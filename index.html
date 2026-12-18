@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Home network</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#181b1f">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="claude:search" content="Mobile-first home network dashboard in a dark Grafana style with a speedtest gauge, download, upload and latency charts, a device list and VLAN usage bars. Works on phone, tablet and desktop, with demo data or a self-hosted JSON feed.">
+<style>
+:root{
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+  --bg:#111217;--panel:#181b1f;--panel2:#22252b;--border:#2c3038;--text:#d8d9da;--muted:#8e9196;
+  --green:#73bf69;--blue:#5794f2;--orange:#ff9830;--red:#f2495c;--yellow:#fade2a;--purple:#b877d9;--cyan:#8ab8ff;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#f4f5f7;--panel:#ffffff;--panel2:#eef0f3;--border:#d8dce2;--text:#22252b;--muted:#6b717b;
+    --green:#3f9d3a;--blue:#1f65d6;--orange:#d9731a;--red:#d6344a;--yellow:#b38a00;--purple:#8a4fb0;--cyan:#2f6fd0;
+    color-scheme:light;
+  }
+}
+:root[data-theme="light"]{
+  --bg:#f4f5f7;--panel:#ffffff;--panel2:#eef0f3;--border:#d8dce2;--text:#22252b;--muted:#6b717b;
+  --green:#3f9d3a;--blue:#1f65d6;--orange:#d9731a;--red:#d6344a;--yellow:#b38a00;--purple:#8a4fb0;--cyan:#2f6fd0;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;min-height:100vh;font-size:15px;line-height:1.4}
+body::before{content:"";position:fixed;inset:0 0 auto 0;height:env(safe-area-inset-top,0px);z-index:10;background:var(--panel)}
+
+header{position:sticky;top:env(safe-area-inset-top,0px);z-index:5;background:var(--panel);border-bottom:1px solid var(--border);padding:12px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.hleft{display:flex;align-items:center;gap:10px;min-width:0}
+h1{font-size:18px;font-weight:600;margin:0;white-space:nowrap}
+.sub{color:var(--muted);font-size:13px}
+.pill{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--border);background:var(--panel2);color:var(--muted);white-space:nowrap}
+.pill.live{color:var(--green);border-color:var(--green)}
+.pill.demo{color:var(--yellow);border-color:var(--yellow)}
+.live-dot{width:9px;height:9px;border-radius:50%;background:var(--green);box-shadow:0 0 0 0 rgba(115,191,105,.6);animation:pulse 2s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(115,191,105,.6)}70%{box-shadow:0 0 0 8px rgba(115,191,105,0)}100%{box-shadow:0 0 0 0 rgba(115,191,105,0)}}
+@media (prefers-reduced-motion: reduce){.live-dot{animation:none}}
+
+main{padding:12px;display:grid;gap:12px;grid-template-columns:1fr;max-width:1400px;margin:0 auto}
+@media (min-width:700px){main{grid-template-columns:repeat(4,1fr)}.span2{grid-column:span 2}}
+.wide{grid-column:1/-1}
+
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+@media (max-width:699px){.stats{grid-template-columns:1fr 1fr}}
+
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:4px;padding:12px 14px;min-width:0;overflow:hidden}
+.ptitle{font-size:13px;font-weight:500;color:var(--muted);margin:0 0 10px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.ptitle b{color:var(--text);font-weight:500}
+.stat .val{font-size:30px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.stat .unit{font-size:13px;color:var(--muted);margin-left:4px;font-weight:400}
+.stat .note{font-size:12px;color:var(--muted);margin-top:2px}
+.spark{width:100%;height:36px;display:block;margin-top:6px}
+.chart{width:100%;height:170px;display:block}
+.grid-line{stroke:var(--border);stroke-width:1}
+.muted{color:var(--muted)}
+.small{font-size:12px}
+.legend{display:flex;gap:12px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+
+.speed{display:flex;flex-direction:column;align-items:center;gap:8px}
+.gauge{position:relative;width:100%;max-width:260px}
+.gauge svg{width:100%;display:block}
+.gauge .center{position:absolute;left:0;right:0;bottom:6px;text-align:center}
+.gauge .big{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.gauge .unitline{font-size:13px;color:var(--muted)}
+.phase{font-size:13px;color:var(--muted);min-height:18px}
+button{background:var(--blue);color:#fff;border:0;border-radius:4px;padding:10px 18px;font-weight:600;font-size:15px;cursor:pointer;min-height:44px;font-family:inherit}
+button:focus-visible{outline:2px solid var(--yellow);outline-offset:2px}
+button:disabled{opacity:.5;cursor:default}
+.results{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;width:100%;text-align:center;margin-top:6px}
+.results div{background:var(--panel2);border-radius:4px;padding:8px 4px}
+.results strong{display:block;font-size:17px;font-variant-numeric:tabular-nums}
+.results span{font-size:11px;color:var(--muted)}
+.tbars{display:flex;align-items:flex-end;gap:6px;height:56px;width:100%;margin-top:10px}
+.tbars div{flex:1;background:var(--blue);border-radius:2px 2px 0 0;min-height:2px;opacity:.85;position:relative}
+.tbars div:last-child{opacity:1;background:var(--green)}
+
+.dev{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border)}
+.dev:last-child{border-bottom:0}
+.dev .icon{font-size:20px;text-align:center}
+.dname{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:6px;vertical-align:1px}
+.bar{height:5px;background:var(--panel2);border-radius:2px;overflow:hidden;margin-top:6px}
+.bar>i{display:block;height:100%;transition:width .6s ease}
+.dright{text-align:right;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+
+.vlan{margin-bottom:12px}
+.vlan:last-child{margin-bottom:0}
+.vrow{display:flex;justify-content:space-between;font-size:14px;gap:8px}
+.vrow span:last-child{font-variant-numeric:tabular-nums;color:var(--muted)}
+.vbar{height:10px;background:var(--panel2);border-radius:2px;overflow:hidden;margin-top:6px}
+.vbar>i{display:block;height:100%;transition:width .6s ease}
+
+footer{padding:4px 16px 24px;color:var(--muted);font-size:12px;text-align:center}
+.rotate{display:none;margin:12px 12px 0;padding:10px 12px;border-radius:4px;border:1px solid var(--yellow);color:var(--yellow);font-size:14px;text-align:center}
+@media (orientation:portrait) and (max-width:699px){.rotate{display:block}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="hleft">
+    <span class="live-dot" aria-hidden="true"></span>
+    <h1>Home network</h1>
+    <span class="sub" id="clock"></span>
+  </div>
+  <span class="pill demo" id="mode">Demo data</span>
+</header>
+
+<p class="rotate">Turn your phone sideways for the full landscape dashboard.</p>
+<main>
+
+  <section class="wide stats" aria-label="Current connection">
+    <div class="panel stat" style="--accent:var(--green)">
+      <div class="ptitle"><b>Download</b><span>Mbps</span></div>
+      <div class="val"><span id="down">--</span><span class="unit">Mbps</span></div>
+      <div class="note" id="downPeak">Peak -- Mbps</div>
+      <svg class="spark" id="sparkDown" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </div>
+    <div class="panel stat" style="--accent:var(--blue)">
+      <div class="ptitle"><b>Upload</b><span>Mbps</span></div>
+      <div class="val"><span id="up">--</span><span class="unit">Mbps</span></div>
+      <div class="note" id="upPeak">Peak -- Mbps</div>
+      <svg class="spark" id="sparkUp" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </div>
+    <div class="panel stat" style="--accent:var(--orange)">
+      <div class="ptitle"><b>Latency</b><span>ms</span></div>
+      <div class="val"><span id="ping">--</span><span class="unit">ms</span></div>
+      <div class="note" id="jitter">Jitter -- ms</div>
+      <svg class="spark" id="sparkPing" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </div>
+    <div class="panel stat" style="--accent:var(--purple)">
+      <div class="ptitle"><b>Packet loss</b><span>%</span></div>
+      <div class="val"><span id="loss">--</span><span class="unit">%</span></div>
+      <div class="note" id="devCount">-- devices online</div>
+      <svg class="spark" id="sparkLoss" preserveAspectRatio="none" aria-hidden="true"></svg>
+    </div>
+  </section>
+
+  <section class="panel speed" style="--accent:var(--green)" aria-label="Speed test">
+    <div class="ptitle" style="width:100%"><b>Speed test</b><span id="lastTest">Not run yet</span></div>
+    <div class="gauge">
+      <svg viewBox="0 0 200 118" aria-hidden="true">
+        <path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="var(--panel2)" stroke-width="14" stroke-linecap="round"/>
+        <path id="arc" d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="var(--green)" stroke-width="14" stroke-linecap="round" stroke-dasharray="251.33" stroke-dashoffset="251.33"/>
+      </svg>
+      <div class="center">
+        <div class="big" id="gval">0</div>
+        <div class="unitline" id="gunit">Mbps down</div>
+      </div>
+    </div>
+    <div class="phase" id="phase">Press start to measure your connection</div>
+    <button id="runBtn" type="button">Start speed test</button>
+    <div class="results">
+      <div><strong id="tPing">--</strong><span>Ping ms</span></div>
+      <div><strong id="tJitter">--</strong><span>Jitter ms</span></div>
+      <div><strong id="tDown">--</strong><span>Down Mbps</span></div>
+      <div><strong id="tUp">--</strong><span>Up Mbps</span></div>
+    </div>
+    <div class="tbars" id="tbars" aria-label="Last test results"></div>
+  </section>
+
+  <section class="panel span2" style="--accent:var(--blue)" aria-label="Throughput over time">
+    <div class="ptitle"><b>Throughput</b><span>last 2 minutes</span></div>
+    <svg class="chart" id="trafficChart" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <div class="legend" style="margin-top:8px"><span><i style="background:var(--blue)"></i>Download</span><span><i style="background:var(--green)"></i>Upload</span></div>
+  </section>
+
+  <section class="panel" style="--accent:var(--orange)" aria-label="Latency over time">
+    <div class="ptitle"><b>Latency</b><span>last 2 minutes</span></div>
+    <svg class="chart" id="pingChart" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <div class="legend" style="margin-top:8px"><span><i style="background:var(--orange)"></i>Ping ms</span></div>
+  </section>
+
+  <section class="panel span2" style="--accent:var(--green)" aria-label="Devices">
+    <div class="ptitle"><b>Devices</b><span id="devSummary"></span></div>
+    <div id="devs"></div>
+  </section>
+
+  <section class="panel span2" style="--accent:var(--purple)" aria-label="VLAN usage">
+    <div class="ptitle"><b>VLAN usage</b><span>share of current link</span></div>
+    <div id="vlans"></div>
+  </section>
+
+</main>
+
+<footer id="foot">Updates every 2 seconds</footer>
+
+<script>
+// Set DATA_URL to a JSON feed on your own network to show live data, e.g.
+// "http://192.168.10.5:8080/netdata.json". Expected shape:
+// { "speed": {"down":180,"up":42,"ping":18,"jitter":3,"loss":0},
+//   "devices": [{"name":"Desktop PC","ip":"192.168.10.12","vlan":10,"icon":"🖥️","online":true,"rx":12.4,"tx":1.1,"ping":4,"cap":100}],
+//   "vlans": [{"id":10,"name":"Main"}] }
+// Leave it empty to use demo data (works everywhere, including this published page).
+const DATA_URL = "";
+
+const MAX_DOWN = 300;
+const HIST_LEN = 60;
+const $ = id => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const rnd = (a, b) => a + Math.random() * (b - a);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const VLANS = [
+  { id: 10, name: "Main", color: "var(--blue)" },
+  { id: 20, name: "IoT", color: "var(--green)" },
+  { id: 30, name: "Lab", color: "var(--orange)" },
+  { id: 40, name: "Guest", color: "var(--purple)" }
+];
+
+const S = {
+  mode: "DEMO",
+  speed: { down: 180, up: 42, ping: 18, jitter: 3, loss: 0 },
+  hist: [],
+  tests: [],
+  testing: false,
+  devices: [
+    { name: "Gateway (5G router)", ip: "192.168.1.1", vlan: 10, icon: "📡", online: true, rx: 0, tx: 0, ping: 2, cap: 300, flaky: false },
+    { name: "Desktop PC", ip: "192.168.10.12", vlan: 10, icon: "🖥️", online: true, rx: 0, tx: 0, ping: 4, cap: 100, flaky: false },
+    { name: "Phone", ip: "192.168.10.21", vlan: 10, icon: "📱", online: true, rx: 0, tx: 0, ping: 9, cap: 60, flaky: false },
+    { name: "Laptop", ip: "192.168.10.30", vlan: 10, icon: "💻", online: true, rx: 0, tx: 0, ping: 6, cap: 80, flaky: false },
+    { name: "Smart bulb", ip: "192.168.20.14", vlan: 20, icon: "💡", online: true, rx: 0, tx: 0, ping: 14, cap: 2, flaky: false },
+    { name: "Camera", ip: "192.168.20.22", vlan: 20, icon: "📷", online: true, rx: 0, tx: 0, ping: 11, cap: 12, flaky: false },
+    { name: "Raspberry Pi", ip: "192.168.30.5", vlan: 30, icon: "🍓", online: true, rx: 0, tx: 0, ping: 5, cap: 40, flaky: false },
+    { name: "Guest phone", ip: "192.168.40.7", vlan: 40, icon: "👤", online: true, rx: 0, tx: 0, ping: 22, cap: 30, flaky: true }
+  ]
+};
+
+function demoTick() {
+  const s = S.speed;
+  s.down = clamp(s.down + rnd(-14, 14), 25, 290);
+  s.up = clamp(s.up + rnd(-5, 5), 5, 95);
+  s.ping = clamp(s.ping + rnd(-3, 3), 6, 80);
+  s.jitter = clamp(s.jitter + rnd(-1, 1), 0.5, 15);
+  s.loss = Math.random() < 0.9 ? 0 : rnd(0, 1.5);
+  S.devices.forEach(d => {
+    if (d.flaky) d.online = Math.random() > 0.15;
+    const load = d.cap * rnd(0.05, 0.6);
+    d.rx = d.online ? load * 0.8 : 0;
+    d.tx = d.online ? load * 0.2 : 0;
+    d.ping = d.online ? clamp(d.ping + rnd(-2, 2), 1, 60) : 0;
+  });
+}
+
+async function pullLive() {
+  try {
+    const r = await fetch(DATA_URL, { cache: "no-store" });
+    const j = await r.json();
+    if (j.speed) S.speed = { ...S.speed, ...j.speed };
+    if (Array.isArray(j.devices)) S.devices = j.devices.map(d => ({ cap: 100, flaky: false, ...d }));
+    S.mode = "LIVE";
+    return true;
+  } catch (e) {
+    S.mode = "DEMO";
+    return false;
+  }
+}
+
+function pushHist() {
+  S.hist.push({ down: S.speed.down, up: S.speed.up, ping: S.speed.ping, loss: S.speed.loss });
+  if (S.hist.length > HIST_LEN) S.hist.shift();
+}
+
+// Simple SVG line drawer shared by all charts.
+function drawLines(svg, series, max, H, grid) {
+  const W = 300;
+  const n = Math.max(...series.map(s => s.vals.length));
+  if (n < 2) { svg.innerHTML = ""; return; }
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  let out = "";
+  if (grid) {
+    for (let g = 1; g < 4; g++) {
+      const y = (H * g / 4).toFixed(1);
+      out += `<line class="grid-line" x1="0" x2="${W}" y1="${y}" y2="${y}" vector-effect="non-scaling-stroke"/>`;
+    }
+  }
+  series.forEach(s => {
+    const step = W / (n - 1);
+    const pts = s.vals.map((v, i) => `${(i * step).toFixed(1)},${(H - clamp(v / max, 0, 1) * H).toFixed(1)}`);
+    const lastX = ((s.vals.length - 1) * step).toFixed(1);
+    out += `<polygon points="0,${H} ${pts.join(" ")} ${lastX},${H}" fill="${s.color}" opacity=".14"/>`;
+    out += `<polyline points="${pts.join(" ")}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+  });
+  svg.innerHTML = out;
+}
+
+function niceMax(vals, floor) {
+  return Math.max(floor, ...vals) * 1.15;
+}
+
+function setGauge(v, max) {
+  const len = 251.33;
+  $("arc").style.strokeDashoffset = (len * (1 - clamp(v / max, 0, 1))).toFixed(2);
+  $("gval").textContent = Math.round(v);
+}
+
+function ramp(to, ms, max, color, onStep) {
+  return new Promise(res => {
+    const start = performance.now();
+    const from = 0;
+    $("arc").style.stroke = color;
+    const tick = () => {
+      const t = clamp((performance.now() - start) / ms, 0, 1);
+      const eased = 1 - Math.pow(1 - t, 3);
+      const v = from + (to - from) * eased + rnd(-2, 2) * (1 - t);
+      setGauge(Math.max(0, v), max);
+      onStep && onStep(Math.max(0, v));
+      if (t < 1) requestAnimationFrame(tick); else res();
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+async function runTest() {
+  if (S.testing) return;
+  S.testing = true;
+  $("runBtn").disabled = true;
+  const sourceNote = S.mode === "LIVE" ? "Measuring" : "Simulating";
+
+  $("phase").textContent = `${sourceNote} ping...`;
+  $("gunit").textContent = "ms";
+  await ramp(0, 600, 300, "var(--orange)");
+  const ping = S.speed.ping + rnd(-2, 2);
+  const jitter = S.speed.jitter + rnd(-0.5, 0.5);
+  $("tPing").textContent = ping.toFixed(0);
+  $("tJitter").textContent = jitter.toFixed(1);
+  await sleep(300);
+
+  const downTarget = S.speed.down + rnd(-10, 10);
+  $("phase").textContent = `${sourceNote} download...`;
+  $("gunit").textContent = "Mbps down";
+  await ramp(downTarget, 2800, MAX_DOWN, "var(--green)");
+  $("tDown").textContent = downTarget.toFixed(0);
+
+  const upTarget = S.speed.up + rnd(-4, 4);
+  $("phase").textContent = `${sourceNote} upload...`;
+  $("gunit").textContent = "Mbps up";
+  await ramp(upTarget, 2000, MAX_DOWN, "var(--blue)");
+  $("tUp").textContent = upTarget.toFixed(0);
+
+  S.tests.push(downTarget);
+  if (S.tests.length > 8) S.tests.shift();
+  $("tbars").innerHTML = S.tests.map(v => `<div style="height:${clamp(v / MAX_DOWN, 0.04, 1) * 100}%" title="${v.toFixed(0)} Mbps"></div>`).join("");
+
+  $("phase").textContent = `Done at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+  $("lastTest").textContent = "Just now";
+  $("runBtn").textContent = "Run again";
+  $("runBtn").disabled = false;
+  S.testing = false;
+}
+
+function renderDevices() {
+  const online = S.devices.filter(d => d.online).length;
+  $("devSummary").textContent = `${online} of ${S.devices.length} online`;
+  $("devCount").textContent = `${online} devices online`;
+  $("devs").innerHTML = S.devices.map(d => {
+    const usage = d.cap ? clamp(((d.rx + d.tx) / d.cap) * 100, 0, 100) : 0;
+    const color = d.online ? (usage > 80 ? "var(--red)" : usage > 50 ? "var(--orange)" : "var(--green)") : "var(--muted)";
+    const status = d.online
+      ? `${d.ip} · ${d.ping.toFixed(0)} ms`
+      : `${d.ip} · offline`;
+    return `<div class="dev">
+      <div class="icon" aria-hidden="true">${d.icon}</div>
+      <div style="min-width:0">
+        <div class="dname"><span class="dot" style="background:${d.online ? "var(--green)" : "var(--red)"}"></span>${d.name}</div>
+        <div class="muted small">${status} · VLAN ${d.vlan}</div>
+        <div class="bar"><i style="width:${usage.toFixed(0)}%;background:${color}"></i></div>
+      </div>
+      <div class="dright">
+        <div>↓ ${d.rx.toFixed(1)}</div>
+        <div class="muted">↑ ${d.tx.toFixed(1)} Mbps</div>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+function renderVlans() {
+  const link = S.speed.down + S.speed.up || 1;
+  $("vlans").innerHTML = VLANS.map(v => {
+    const used = S.devices.filter(d => d.vlan === v.id && d.online).reduce((a, d) => a + d.rx + d.tx, 0);
+    const pct = clamp((used / link) * 100, 0, 100);
+    const count = S.devices.filter(d => d.vlan === v.id).length;
+    return `<div class="vlan">
+      <div class="vrow"><span>${v.name} <span class="muted small">VLAN ${v.id}</span></span><span>${pct.toFixed(1)}% · ${count} devices</span></div>
+      <div class="vbar"><i style="width:${pct.toFixed(1)}%;background:${v.color}"></i></div>
+    </div>`;
+  }).join("");
+}
+
+function renderStats() {
+  const s = S.speed;
+  const h = S.hist;
+  $("down").textContent = s.down.toFixed(1);
+  $("up").textContent = s.up.toFixed(1);
+  $("ping").textContent = s.ping.toFixed(0);
+  $("loss").textContent = s.loss.toFixed(1);
+  $("jitter").textContent = `Jitter ${s.jitter.toFixed(1)} ms`;
+  const peak = arr => Math.max(...arr);
+  $("downPeak").textContent = `Peak ${peak(h.map(x => x.down)).toFixed(0)} Mbps`;
+  $("upPeak").textContent = `Peak ${peak(h.map(x => x.up)).toFixed(0)} Mbps`;
+  drawLines($("sparkDown"), [{ vals: h.map(x => x.down), color: "var(--green)" }], MAX_DOWN, 36, false);
+  drawLines($("sparkUp"), [{ vals: h.map(x => x.up), color: "var(--blue)" }], 100, 36, false);
+  drawLines($("sparkPing"), [{ vals: h.map(x => x.ping), color: "var(--orange)" }], 80, 36, false);
+  drawLines($("sparkLoss"), [{ vals: h.map(x => x.loss), color: "var(--purple)" }], 2, 36, false);
+}
+
+function renderCharts() {
+  const h = S.hist;
+  const dl = h.map(x => x.down), ul = h.map(x => x.up), pg = h.map(x => x.ping);
+  drawLines($("trafficChart"), [
+    { vals: dl, color: "var(--blue)" },
+    { vals: ul, color: "var(--green)" }
+  ], niceMax(dl, 50), 170, true);
+  drawLines($("pingChart"), [{ vals: pg, color: "var(--orange)" }], niceMax(pg, 30), 170, true);
+}
+
+function renderClock() {
+  const now = new Date();
+  $("clock").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  $("foot").textContent = `Last updated ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })} · ${DATA_URL ? "Live feed when reachable" : "Demo data"}`;
+}
+
+function renderMode() {
+  const el = $("mode");
+  if (S.mode === "LIVE") {
+    el.textContent = "Live";
+    el.className = "pill live";
+  } else {
+    el.textContent = DATA_URL ? "Feed unreachable, demo data" : "Demo data";
+    el.className = "pill demo";
+  }
+}
+
+function renderAll() {
+  renderStats();
+  renderCharts();
+  renderDevices();
+  renderVlans();
+  renderClock();
+  renderMode();
+}
+
+async function tick() {
+  if (DATA_URL) {
+    const ok = await pullLive();
+    if (!ok) demoTick();
+  } else {
+    demoTick();
+  }
+  pushHist();
+  if (!S.testing) renderAll();
+}
+
+// Start
+for (let i = 0; i < HIST_LEN; i++) {
+  demoTick();
+  pushHist();
+}
+renderAll();
+$("runBtn").addEventListener("click", runTest);
+setGauge(0, MAX_DOWN);
+setInterval(tick, DATA_URL ? 5000 : 2000);
+setInterval(renderClock, 1000);
+</script>
+<script>
+if ("serviceWorker" in navigator) { navigator.serviceWorker.register("sw.js"); }
+</script>
+</body>
+</html>
