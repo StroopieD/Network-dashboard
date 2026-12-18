@@ -239,10 +239,12 @@ const S = {
 
 function demoTick() {
   const s = S.speed;
-  s.down = clamp(s.down + rnd(-14, 14), 25, 290);
-  s.up = clamp(s.up + rnd(-5, 5), 5, 95);
-  s.ping = clamp(s.ping + rnd(-3, 3), 6, 80);
-  s.jitter = clamp(s.jitter + rnd(-1, 1), 0.5, 15);
+  if (!S.measured) {   // once a real speed test has run, keep its real results
+    s.down = clamp(s.down + rnd(-14, 14), 25, 290);
+    s.up = clamp(s.up + rnd(-5, 5), 5, 95);
+    s.ping = clamp(s.ping + rnd(-3, 3), 6, 80);
+    s.jitter = clamp(s.jitter + rnd(-1, 1), 0.5, 15);
+  }
   s.loss = Math.random() < 0.9 ? 0 : rnd(0, 1.5);
   S.devices.forEach(d => {
     if (d.flaky) d.online = Math.random() > 0.15;
@@ -257,7 +259,14 @@ async function pullLive() {
   try {
     const r = await fetch(DATA_URL, { cache: "no-store" });
     const j = await r.json();
-    if (j.speed) S.speed = { ...S.speed, ...j.speed };
+    if (j.speed) {
+      const { down, up, ...rest } = j.speed;
+      S.speed = { ...S.speed, ...rest };
+      if (!S.measured) {   // a speed test run in this page wins over the feed
+        S.speed.down = down ?? S.speed.down;
+        S.speed.up = up ?? S.speed.up;
+      }
+    }
     if (Array.isArray(j.devices)) S.devices = j.devices.map(d => ({ cap: 100, flaky: false, ...d }));
     S.mode = "LIVE";
     return true;
@@ -305,57 +314,139 @@ function setGauge(v, max) {
   $("gval").textContent = Math.round(v);
 }
 
-function ramp(to, ms, max, color, onStep) {
-  return new Promise(res => {
-    const start = performance.now();
-    const from = 0;
-    $("arc").style.stroke = color;
-    const tick = () => {
-      const t = clamp((performance.now() - start) / ms, 0, 1);
-      const eased = 1 - Math.pow(1 - t, 3);
-      const v = from + (to - from) * eased + rnd(-2, 2) * (1 - t);
-      setGauge(Math.max(0, v), max);
-      onStep && onStep(Math.max(0, v));
-      if (t < 1) requestAnimationFrame(tick); else res();
-    };
-    requestAnimationFrame(tick);
-  });
+// BEGIN SPEEDTEST
+// Real in-browser speed test against Cloudflare's public measurement servers.
+// Download and upload speed are measured by timing real transfers, like speed test websites do.
+let CF = "https://speed.cloudflare.com";
+let gaugeMax = 100;
+
+function gaugeScale(v) {
+  const steps = [50, 100, 200, 300, 500, 1000, 2000, 5000];
+  const want = steps.find(m => m >= v * 1.15) || 5000;
+  gaugeMax = Math.max(gaugeMax, want);
+  return gaugeMax;
 }
+
+async function measureLatency() {
+  const times = [];
+  for (let i = 0; i < 11; i++) {
+    const t0 = performance.now();
+    await fetch(`${CF}/__down?bytes=0&r=${Math.random()}`, { cache: "no-store" });
+    times.push(performance.now() - t0);
+    await new Promise(r => setTimeout(r, 80));
+  }
+  times.shift(); // the first request includes connection setup
+  const sorted = times.slice().sort((a, b) => a - b);
+  const ping = sorted[Math.floor(sorted.length / 2)];
+  const jitter = times.slice(1).reduce((sum, t, i) => sum + Math.abs(t - times[i]), 0) / (times.length - 1);
+  return { ping, jitter };
+}
+
+async function measureDownload(seconds, onSpeed) {
+  const start = performance.now();
+  const end = start + seconds * 1000;
+  let bytes = 0, warmBytes = null, warmAt = 0;
+  const ctrl = new AbortController();
+  const worker = async () => {
+    while (performance.now() < end) {
+      try {
+        const res = await fetch(`${CF}/__down?bytes=10000000&r=${Math.random()}`, { cache: "no-store", signal: ctrl.signal });
+        const reader = res.body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          bytes += value.length;
+          const now = performance.now();
+          if (warmBytes === null && now - start >= 1000) { warmBytes = bytes; warmAt = now; } // skip the slow-start second
+          if (now >= end) { ctrl.abort(); return; }
+        }
+      } catch (e) {
+        if (ctrl.signal.aborted) return;
+        throw e;
+      }
+    }
+  };
+  const speedNow = () => {
+    const now = performance.now();
+    if (warmBytes !== null && now - warmAt > 300) return (bytes - warmBytes) * 8 / ((now - warmAt) / 1000) / 1e6;
+    return bytes * 8 / ((now - start) / 1000) / 1e6;
+  };
+  const ticker = setInterval(() => { if (performance.now() - start > 500) onSpeed(speedNow()); }, 150);
+  try { await Promise.all([worker(), worker(), worker(), worker()]); } finally { clearInterval(ticker); }
+  return speedNow();
+}
+
+async function measureUpload(seconds, onSpeed) {
+  const chunk = new Uint8Array(2000000);
+  for (let off = 0; off < chunk.length; off += 65536) {
+    crypto.getRandomValues(chunk.subarray(off, Math.min(off + 65536, chunk.length)));
+  }
+  const blob = new Blob([chunk]);
+  const start = performance.now();
+  const end = start + seconds * 1000;
+  let bytes = 0;
+  const worker = async () => {
+    while (performance.now() < end) {
+      const res = await fetch(`${CF}/__up?r=${Math.random()}`, {
+        method: "POST", body: blob, cache: "no-store",
+        headers: { "Content-Type": "application/octet-stream" }
+      });
+      if (!res.ok) throw new Error("upload failed");
+      bytes += chunk.length;
+      onSpeed(bytes * 8 / ((performance.now() - start) / 1000) / 1e6);
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+  return bytes * 8 / ((performance.now() - start) / 1000) / 1e6;
+}
+// END SPEEDTEST
 
 async function runTest() {
   if (S.testing) return;
   S.testing = true;
   $("runBtn").disabled = true;
-  const sourceNote = S.mode === "LIVE" ? "Measuring" : "Simulating";
+  gaugeMax = 100;
+  try {
+    $("phase").textContent = "Measuring latency...";
+    $("gunit").textContent = "ms";
+    $("arc").style.stroke = "var(--orange)";
+    setGauge(0, gaugeMax);
+    const lat = await measureLatency();
+    $("tPing").textContent = lat.ping.toFixed(0);
+    $("tJitter").textContent = lat.jitter.toFixed(1);
 
-  $("phase").textContent = `${sourceNote} ping...`;
-  $("gunit").textContent = "ms";
-  await ramp(0, 600, 300, "var(--orange)");
-  const ping = S.speed.ping + rnd(-2, 2);
-  const jitter = S.speed.jitter + rnd(-0.5, 0.5);
-  $("tPing").textContent = ping.toFixed(0);
-  $("tJitter").textContent = jitter.toFixed(1);
-  await sleep(300);
+    $("phase").textContent = "Measuring download...";
+    $("gunit").textContent = "Mbps down";
+    $("arc").style.stroke = "var(--green)";
+    const down = await measureDownload(8, v => setGauge(v, gaugeScale(v)));
+    $("tDown").textContent = down.toFixed(0);
+    setGauge(down, gaugeScale(down));
 
-  const downTarget = S.speed.down + rnd(-10, 10);
-  $("phase").textContent = `${sourceNote} download...`;
-  $("gunit").textContent = "Mbps down";
-  await ramp(downTarget, 2800, MAX_DOWN, "var(--green)");
-  $("tDown").textContent = downTarget.toFixed(0);
+    $("phase").textContent = "Measuring upload...";
+    $("gunit").textContent = "Mbps up";
+    $("arc").style.stroke = "var(--blue)";
+    gaugeMax = 100;
+    const up = await measureUpload(6, v => setGauge(v, gaugeScale(v)));
+    $("tUp").textContent = up.toFixed(0);
+    setGauge(up, gaugeScale(up));
 
-  const upTarget = S.speed.up + rnd(-4, 4);
-  $("phase").textContent = `${sourceNote} upload...`;
-  $("gunit").textContent = "Mbps up";
-  await ramp(upTarget, 2000, MAX_DOWN, "var(--blue)");
-  $("tUp").textContent = upTarget.toFixed(0);
+    // Use the measured values in the stat tiles and charts.
+    S.speed.down = down;
+    S.speed.up = up;
+    S.speed.ping = lat.ping;
+    S.speed.jitter = lat.jitter;
+    S.measured = true;
 
-  S.tests.push(downTarget);
-  if (S.tests.length > 8) S.tests.shift();
-  $("tbars").innerHTML = S.tests.map(v => `<div style="height:${clamp(v / MAX_DOWN, 0.04, 1) * 100}%" title="${v.toFixed(0)} Mbps"></div>`).join("");
-
-  $("phase").textContent = `Done at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
-  $("lastTest").textContent = "Just now";
-  $("runBtn").textContent = "Run again";
+    S.tests.push(down);
+    if (S.tests.length > 8) S.tests.shift();
+    const top = Math.max(...S.tests, 50);
+    $("tbars").innerHTML = S.tests.map(v => `<div style="height:${clamp(v / top, 0.04, 1) * 100}%" title="${v.toFixed(0)} Mbps"></div>`).join("");
+    $("phase").textContent = `Done at ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    $("lastTest").textContent = "Just now";
+    $("runBtn").textContent = "Run again";
+  } catch (e) {
+    $("phase").textContent = "Couldn't reach the speed test server. Check your internet connection and try again.";
+  }
   $("runBtn").disabled = false;
   S.testing = false;
 }
